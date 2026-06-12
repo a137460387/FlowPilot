@@ -926,6 +926,7 @@ const HERO_SMS_SUPPORTED_COUNTRY_ID_SET = new Set(HERO_SMS_SUPPORTED_COUNTRY_ITE
 const HERO_SMS_FALLBACK_COUNTRY_ITEMS = HERO_SMS_SUPPORTED_COUNTRY_ITEMS;
 const SMS_BOWER_FALLBACK_COUNTRY_ITEMS = Object.freeze([
   { id: 39, chn: '阿根廷', eng: 'Argentina' },
+  { id: 102, chn: '菲律宾', eng: 'Philippines', iso: 'PH', prefix: 63, slug: 'philippines' },
   ...HERO_SMS_SUPPORTED_COUNTRY_ITEMS,
 ]);
 const FIVE_SIM_COUNTRY_CN_BY_ID = Object.freeze({
@@ -7124,7 +7125,7 @@ function buildHeroSmsCountrySearchText(country = {}, label = '', id = '') {
 }
 
 function buildHeroSmsCountryDisplayLabel(country = {}) {
-  const english = String(country?.eng || '').trim();
+  const english = String(country?.eng || country?.title || country?.name || country?.country || '').trim();
   const chinese = String(country?.chn || '').trim();
   if (chinese && english) {
     if (chinese.toLowerCase() === english.toLowerCase()) {
@@ -8450,12 +8451,18 @@ async function loadHeroSmsCountries(options = {}) {
     heroSmsCountrySearchTextById.clear();
     fallbackItems.forEach((entry) => heroSmsCountrySearchTextById.set(String(entry.id), entry.searchText));
   };
-  const applyHeroSmsFallbackOptions = () => {
-    const fallbackCountryItems = provider === PHONE_SMS_PROVIDER_SMSBOWER
-      ? SMS_BOWER_FALLBACK_COUNTRY_ITEMS
-      : HERO_SMS_FALLBACK_COUNTRY_ITEMS;
-    const defaultCountry = getDefaultPhoneSmsCountry(provider);
-    const fallbackItems = fallbackCountryItems
+  const buildHeroSmsOptionItems = (countries = [], options = {}) => {
+    const entries = countries
+      .filter((item) => Number(item?.id) > 0 && (
+        String(item?.eng || item?.title || item?.name || item?.country || item?.chn || '').trim()
+      ));
+    if (options.sort !== false) {
+      entries.sort((left, right) => (
+        String(left.eng || left.title || left.name || left.country || left.chn || '')
+          .localeCompare(String(right.eng || right.title || right.name || right.country || right.chn || ''))
+      ));
+    }
+    return entries
       .map((item) => {
         const id = normalizeHeroSmsCountryId(item.id);
         const label = buildHeroSmsCountryDisplayLabel(item);
@@ -8466,6 +8473,21 @@ async function loadHeroSmsCountries(options = {}) {
         };
       })
       .filter((item) => item.id > 0);
+  };
+  const applyHeroSmsOptionItems = (optionItems = []) => {
+    applyOptions(optionItems, selectHeroSmsCountry);
+    applyOptions(optionItems, selectHeroSmsCountryFallback);
+    heroSmsCountrySearchTextById.clear();
+    optionItems.forEach((entry) => {
+      heroSmsCountrySearchTextById.set(String(entry.id), entry.searchText);
+    });
+  };
+  const applyHeroSmsFallbackOptions = () => {
+    const fallbackCountryItems = provider === PHONE_SMS_PROVIDER_SMSBOWER
+      ? SMS_BOWER_FALLBACK_COUNTRY_ITEMS
+      : HERO_SMS_FALLBACK_COUNTRY_ITEMS;
+    const defaultCountry = getDefaultPhoneSmsCountry(provider);
+    const fallbackItems = buildHeroSmsOptionItems(fallbackCountryItems, { sort: false });
     if (!fallbackItems.some((item) => item.id === defaultCountry.id)) {
       fallbackItems.unshift({
         id: defaultCountry.id,
@@ -8473,12 +8495,7 @@ async function loadHeroSmsCountries(options = {}) {
         searchText: `${defaultCountry.label} ${defaultCountry.id}`,
       });
     }
-    applyOptions(fallbackItems, selectHeroSmsCountry);
-    applyOptions(fallbackItems, selectHeroSmsCountryFallback);
-    heroSmsCountrySearchTextById.clear();
-    fallbackItems.forEach((entry) => {
-      heroSmsCountrySearchTextById.set(String(entry.id), entry.searchText);
-    });
+    applyHeroSmsOptionItems(fallbackItems);
   };
 
   if (provider === PHONE_SMS_PROVIDER_FIVE_SIM && preferFallbackOnly) {
@@ -8530,7 +8547,54 @@ async function loadHeroSmsCountries(options = {}) {
         showToast(`5sim 国家列表加载失败：${normalizeHeroSmsFetchErrorMessage(error)}（已切换为内置国家列表）`, 'warn', 2800);
       }
     }
-  } else if (provider === PHONE_SMS_PROVIDER_SMSBOWER || preferFallbackOnly) {
+  } else if (provider === PHONE_SMS_PROVIDER_SMSBOWER && preferFallbackOnly) {
+    applyHeroSmsFallbackOptions();
+  } else if (provider === PHONE_SMS_PROVIDER_SMSBOWER) {
+    const smsBowerApiKey = String(inputHeroSmsApiKey?.value || latestState?.smsBowerApiKey || '').trim();
+    if (!smsBowerApiKey) {
+      applyHeroSmsFallbackOptions();
+    } else {
+      let timeoutId = null;
+      try {
+        const controller = new AbortController();
+        timeoutId = setTimeout(() => controller.abort(), 10000);
+        const url = new URL('https://smsbower.page/stubs/handler_api.php');
+        url.searchParams.set('api_key', smsBowerApiKey);
+        url.searchParams.set('action', 'getCountries');
+        const response = await fetch(url.toString(), {
+          signal: controller.signal,
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        });
+        const rawText = await response.text();
+        clearTimeout(timeoutId);
+        timeoutId = null;
+        if (!response.ok) {
+          throw new Error(rawText.trim() || `HTTP ${response.status}`);
+        }
+        let payload = null;
+        try {
+          payload = rawText ? JSON.parse(rawText) : null;
+        } catch (_) {
+          throw new Error(rawText.trim() || 'Invalid JSON');
+        }
+        const countries = parseHeroSmsCountryPayload(payload);
+        const optionItems = buildHeroSmsOptionItems(countries);
+        if (!optionItems.length) {
+          throw new Error('国家列表为空');
+        }
+        applyHeroSmsOptionItems(optionItems);
+      } catch (error) {
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+        }
+        applyHeroSmsFallbackOptions();
+        if (!silent && typeof showToast === 'function') {
+          showToast(`SMSBower 国家列表加载失败：${normalizeHeroSmsFetchErrorMessage(error)}（已切换为内置国家列表）`, 'warn', 2800);
+        }
+      }
+    }
+  } else if (preferFallbackOnly) {
     applyHeroSmsFallbackOptions();
   } else try {
     const controller = new AbortController();
@@ -8545,30 +8609,13 @@ async function loadHeroSmsCountries(options = {}) {
     if (!countries.length) {
       throw new Error('国家列表为空');
     }
-    const optionItems = countries
-      .filter((item) => Number(item?.id) > 0 && (String(item?.eng || '').trim() || String(item?.chn || '').trim()))
-      .sort((left, right) => String(left.eng || '').localeCompare(String(right.eng || '')))
-      .map((item) => {
-        const id = normalizeHeroSmsCountryId(item.id);
-        const label = buildHeroSmsCountryDisplayLabel(item);
-        return {
-          id,
-          label: String(label || '').trim() || `Country #${id}`,
-          searchText: buildHeroSmsCountrySearchText(item, label, String(id)),
-        };
-      });
+    const optionItems = buildHeroSmsOptionItems(countries);
 
     if (!optionItems.length) {
       throw new Error('国家列表为空');
     }
 
-    heroSmsCountrySearchTextById.clear();
-    optionItems.forEach((entry) => {
-      heroSmsCountrySearchTextById.set(String(entry.id), entry.searchText);
-    });
-
-    applyOptions(optionItems, selectHeroSmsCountry);
-    applyOptions(optionItems, selectHeroSmsCountryFallback);
+    applyHeroSmsOptionItems(optionItems);
   } catch (error) {
     applyHeroSmsFallbackOptions();
     if (!silent && typeof showToast === 'function') {
@@ -18179,6 +18226,9 @@ inputHeroSmsApiKey?.addEventListener('input', () => {
 });
 inputHeroSmsApiKey?.addEventListener('blur', () => {
   saveSettings({ silent: true }).catch(() => { });
+  if (getSelectedPhoneSmsProvider() === PHONE_SMS_PROVIDER_SMSBOWER) {
+    loadHeroSmsCountries({ silent: true }).catch(() => { });
+  }
 });
 
 inputFiveSimApiKey?.addEventListener('input', () => {

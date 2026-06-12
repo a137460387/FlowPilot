@@ -585,6 +585,98 @@ test('phone auth probes WhatsApp resend channel without clicking', async () => {
   }
 });
 
+test('phone auth clicks text-only SMS resend button without submitting the code form', async () => {
+  const originalDocument = global.document;
+  const originalLocation = global.location;
+  const originalWindow = global.window;
+  let resendClicks = 0;
+  let submitClicks = 0;
+  let typeAttribute = null;
+  const fakePhoneForm = {};
+  const fakeResendButton = {
+    tagName: 'BUTTON',
+    disabled: false,
+    textContent: '重新发送短信',
+    form: fakePhoneForm,
+    value: '',
+    getAttribute(name) {
+      if (name === 'type') return typeAttribute;
+      if (name === 'value') return '';
+      return '';
+    },
+    hasAttribute(name) {
+      return name === 'type' && typeAttribute !== null;
+    },
+    setAttribute(name, value) {
+      if (name === 'type') typeAttribute = String(value || '');
+    },
+    removeAttribute(name) {
+      if (name === 'type') typeAttribute = null;
+    },
+    click() {
+      resendClicks += 1;
+    },
+  };
+  fakePhoneForm.querySelectorAll = (selector) => (
+    selector === 'button, input[type="submit"], input[type="button"]' ? [fakeResendButton] : []
+  );
+
+  global.document = {
+    querySelector(selector) {
+      if (selector === 'form[action*="/phone-verification" i]') {
+        return fakePhoneForm;
+      }
+      return null;
+    },
+    querySelectorAll() {
+      return [];
+    },
+  };
+  global.location = {
+    href: 'https://auth.openai.com/phone-verification',
+    pathname: '/phone-verification',
+  };
+  global.window = global;
+
+  const helpers = api.createPhoneAuthHelpers({
+    fillInput: () => {},
+    getActionText: (element) => String(element?.textContent || ''),
+    getPageTextSnapshot: () => '查看你的手机 重新发送短信',
+    getVerificationErrorText: () => '',
+    humanPause: async () => {},
+    isActionEnabled: () => true,
+    isAddPhonePageReady: () => false,
+    isConsentReady: () => false,
+    isPhoneVerificationPageReady: () => true,
+    isVisibleElement: () => true,
+    simulateClick: (element) => {
+      const buttonType = String(element?.getAttribute?.('type') || 'submit').toLowerCase();
+      if (buttonType !== 'button') {
+        submitClicks += 1;
+        return;
+      }
+      element?.click?.();
+    },
+    sleep: async () => {},
+    throwIfStopped: () => {},
+    waitForElement: async () => null,
+  });
+
+  try {
+    const result = await helpers.resendPhoneVerificationCode(1000);
+
+    assert.equal(result.resent, true);
+    assert.equal(result.channel, 'sms');
+    assert.equal(resendClicks, 1);
+    assert.equal(submitClicks, 0);
+    assert.equal(typeAttribute, null);
+  } finally {
+    global.document = originalDocument;
+    global.location = originalLocation;
+    global.window = originalWindow;
+  }
+});
+
 test('phone auth exposes resend page error checks for banned numbers', () => {
   const originalLocation = global.location;
   const originalDocument = global.document;

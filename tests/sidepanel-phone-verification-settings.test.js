@@ -197,6 +197,7 @@ test('sidepanel defaults SMSBower with Argentina country priority', () => {
   assert.match(sidepanelSource, /const DEFAULT_SMS_BOWER_COUNTRY_ID = 39;/);
   assert.match(sidepanelSource, /const DEFAULT_SMS_BOWER_COUNTRY_LABEL = 'Argentina';/);
   assert.match(sidepanelSource, /const SMS_BOWER_FALLBACK_COUNTRY_ITEMS = Object\.freeze/);
+  assert.match(sidepanelSource, /\{ id: 102, chn: '菲律宾', eng: 'Philippines', iso: 'PH', prefix: 63, slug: 'philippines' \}/);
   assert.match(sidepanelHtml, /SMSBower \/ OpenAI \/ Argentina/);
   assert.match(sidepanelHtml, /SMSBower \/ HeroSMS \/ 5sim \/ NexSMS \/ MaDao \(5\/5\)/);
 });
@@ -209,11 +210,15 @@ test('sidepanel loads live SMS country lists silently during startup', () => {
   assert.match(fiveSimLoader, /async function loadFiveSimCountries\(options = \{\}\)/);
   assert.match(heroLoader, /const preferFallbackOnly = Boolean\(options\?\.preferFallbackOnly\)/);
   assert.match(fiveSimLoader, /const preferFallbackOnly = Boolean\(options\?\.preferFallbackOnly\)/);
+  assert.match(heroLoader, /new URL\('https:\/\/smsbower\.page\/stubs\/handler_api\.php'\)/);
+  assert.match(heroLoader, /url\.searchParams\.set\('api_key', smsBowerApiKey\)/);
+  assert.match(heroLoader, /url\.searchParams\.set\('action', 'getCountries'\)/);
   assert.doesNotMatch(heroLoader, /console\.(?:warn|error)\('加载 (?:5sim|HeroSMS) 国家列表失败：'/);
   assert.doesNotMatch(fiveSimLoader, /console\.(?:warn|error)\('加载 5sim 国家列表失败：'/);
   assert.match(sidepanelSource, /loadHeroSmsCountries\(\{ silent: true \}\)/);
   assert.match(sidepanelSource, /loadFiveSimCountries\(\{ silent: true \}\)/);
   assert.match(sidepanelSource, /await loadHeroSmsCountries\(\{ silent: true \}\);/);
+  assert.match(sidepanelSource, /inputHeroSmsApiKey\?\.addEventListener\('blur'[\s\S]*loadHeroSmsCountries\(\{ silent: true \}\)/);
   assert.doesNotMatch(sidepanelSource, /loadHeroSmsCountries\(\{ silent: true, preferFallbackOnly: true \}\)/);
   assert.doesNotMatch(sidepanelSource, /loadFiveSimCountries\(\{ silent: true, preferFallbackOnly: true \}\)/);
   assert.doesNotMatch(sidepanelSource, /console\.error\('加载 (?:HeroSMS|5sim|NexSMS) 国家列表失败：'/);
@@ -445,7 +450,8 @@ test('HeroSMS country parser accepts keyed country maps from the live API', () =
   const api = new Function(`
 ${extractFunction('normalizeHeroSmsCountryPayloadEntries')}
 ${extractFunction('parseHeroSmsCountryPayload')}
-return { parseHeroSmsCountryPayload };
+${extractFunction('buildHeroSmsCountryDisplayLabel')}
+return { parseHeroSmsCountryPayload, buildHeroSmsCountryDisplayLabel };
 `)();
 
   const keyedPayload = {
@@ -467,6 +473,10 @@ return { parseHeroSmsCountryPayload };
   assert.deepStrictEqual(
     ids({ value: Object.values(keyedPayload) }),
     [6, 52]
+  );
+  assert.equal(
+    api.buildHeroSmsCountryDisplayLabel({ id: 102, title: 'Philippines' }),
+    'Philippines'
   );
 });
 

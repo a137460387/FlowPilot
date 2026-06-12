@@ -608,6 +608,57 @@
       };
     }
 
+    function isPhoneVerificationResendActionText(value = '') {
+      return /resend|重新发送|再次发送|再送信|新しい(?:コード|確認コード|認証コード)|whats\s*app/i.test(String(value || ''));
+    }
+
+    function shouldSuppressPhoneVerificationResendSubmitDefault(button) {
+      if (!button || String(button.tagName || '').toUpperCase() !== 'BUTTON') {
+        return false;
+      }
+      const explicitType = String(button.getAttribute?.('type') || '').trim().toLowerCase();
+      if (explicitType && explicitType !== 'submit') {
+        return false;
+      }
+      const intent = String(button.getAttribute?.('value') || button.value || '').trim().toLowerCase();
+      if (intent === 'resend') {
+        return false;
+      }
+      const form = button.form || button.closest?.('form') || null;
+      if (!form) {
+        return false;
+      }
+      return isPhoneVerificationResendActionText(getPhoneVerificationResendActionText(button));
+    }
+
+    function clickPhoneVerificationResendButton(button) {
+      if (!shouldSuppressPhoneVerificationResendSubmitDefault(button)) {
+        simulateClick(button);
+        return;
+      }
+
+      const hadTypeAttribute = Boolean(button.hasAttribute?.('type'));
+      const previousType = button.getAttribute?.('type') ?? '';
+      try {
+        if (typeof button.setAttribute === 'function') {
+          button.setAttribute('type', 'button');
+        } else {
+          button.type = 'button';
+        }
+        simulateClick(button);
+      } finally {
+        if (typeof button.setAttribute === 'function') {
+          if (hadTypeAttribute) {
+            button.setAttribute('type', previousType);
+          } else if (typeof button.removeAttribute === 'function') {
+            button.removeAttribute('type');
+          }
+        } else {
+          button.type = previousType;
+        }
+      }
+    }
+
     function getPhoneVerificationResendButton(options = {}) {
       const { allowDisabled = false } = options;
       const form = getPhoneVerificationForm();
@@ -618,7 +669,7 @@
         if (!allowDisabled && !isActionEnabled(button)) return false;
         const intent = String(button.getAttribute('value') || '').trim().toLowerCase();
         if (intent === 'resend') return true;
-        return /resend|重新发送|再次发送|再送信|新しい(?:コード|確認コード|認証コード)|whats\s*app/i.test(getPhoneVerificationResendActionText(button));
+        return isPhoneVerificationResendActionText(getPhoneVerificationResendActionText(button));
       }) || null;
     }
 
@@ -1132,7 +1183,7 @@
             }
             await humanPause(250, 700);
             await performOperationWithDelay({ stepKey: 'phone-auth', kind: 'click', label: 'phone-verification-resend' }, async () => {
-              simulateClick(resendButton);
+              clickPhoneVerificationResendButton(resendButton);
             });
             await sleep(1000);
             if (is405MethodNotAllowedPage()) {
